@@ -47,6 +47,7 @@
   .bar button:hover { opacity:1; border-color:var(--ink); }
   .bar button.busy { opacity:.25; }
   .bar button.err { color:#b3261e; opacity:1; }
+  .bar button.ok { opacity:1; border-color:var(--ink); }
   .cell .n { font-size:10px; opacity:.35; letter-spacing:.08em; font-variant-numeric:tabular-nums; }
 </style>
 </head>
@@ -189,23 +190,32 @@
       const bar = document.createElement('div'); bar.className = 'bar';
       const acts = [
         ['0', () => setAll(0)], ['50', () => setAll(50)], ['100', () => setAll(100)],
-        ['wave', () => adminRpc('bpon_admin_cmd', { p_cmd: 'wave' })],
-        ['random', () => adminRpc('bpon_admin_cmd', { p_cmd: 'rnd' })],
+        ['wave', wave],
+        ['random', async () => show(await adminRpc('bpon_admin_random', {}))],
         ['release', () => adminRpc('bpon_admin_cmd', { p_cmd: 'sleep' })],
         ['calibrate', () => confirm('Calibrate every board? Each fader runs end to end.') && adminRpc('bpon_admin_cmd', { p_cmd: 'cal' })],
       ];
       for (const [label, fn] of acts) {
         const b = document.createElement('button'); b.textContent = label;
         b.onclick = async () => { b.className = 'busy';
-          try { await fn(); b.className = ''; } catch (e) { b.className = 'err'; setTimeout(() => b.className = '', 2500); } };
+          try { await fn(); b.className = 'ok'; setTimeout(() => b.className = '', 900); } catch (e) { b.className = 'err'; setTimeout(() => b.className = '', 2500); } };
         bar.appendChild(b);
       }
       app.appendChild(bar);
     }
+    function show(rows) {                       // [{fader, value}] -> paint now, keep for a few seconds
+      const until = Date.now() + 3000;
+      for (const r of rows || []) if (cells[r.fader]) { hold[r.fader] = until; paint(cells[r.fader], r.value); }
+    }
     async function setAll(v) {
       await adminRpc('bpon_admin_all', { p_v: v });
-      const until = Date.now() + 2500;
-      for (const f in cells) { hold[f] = until; paint(cells[f], v); }
+      show(Object.keys(cells).map((f) => ({ fader: +f, value: v })));
+    }
+    async function wave() {                     // same order and speed as the Pi's wave
+      const { v } = await adminRpc('bpon_admin_wave', {});
+      const fs = Object.keys(cells).map(Number).sort((a, b) => a - b);
+      fs.forEach((f, i) => { hold[f] = Date.now() + fs.length * 150 + 3000;
+        setTimeout(() => paint(cells[f], v), i * 150); });
     }
 
     function makeEditable(fader, c) {
