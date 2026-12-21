@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#f3f1ec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121211" media="(prefers-color-scheme: dark)">
+<meta name="robots" content="noindex">
+<title>·</title>
+<style>
+  :root { --bg:#f3f1ec; --ink:#151514; --faint:rgba(21,21,20,.14); --soft:rgba(21,21,20,.45); }
+  @media (prefers-color-scheme: dark) { :root { --bg:#121211; --ink:#ecebe6; --faint:rgba(236,235,230,.14); --soft:rgba(236,235,230,.45); } }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { height:100%; margin:0; background:var(--bg); color:var(--ink); overscroll-behavior:none; }
+  body { display:flex; align-items:center; justify-content:center; font-family:ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", sans-serif;
+         touch-action:none; user-select:none; -webkit-user-select:none; }
+  .wrap { display:flex; flex-direction:column; align-items:center; gap:4.5vh; }
+  .val { font-size:clamp(28px, 6vh, 56px); font-weight:200; letter-spacing:.02em; font-variant-numeric:tabular-nums; min-height:1.2em;
+         transition:opacity .4s; }
+  .val.idle { opacity:.35; }
+  .track { position:relative; width:72px; height:min(68vh, 560px); cursor:pointer; outline:none; }
+  .rail { position:absolute; left:50%; top:0; bottom:0; width:1px; background:var(--soft); transform:translateX(-50%); }
+  .tick { position:absolute; left:50%; width:14px; height:1px; background:var(--faint); transform:translateX(-50%); }
+  .tick.mid { width:22px; background:var(--soft); }
+  .fill { position:absolute; left:50%; bottom:0; width:3px; background:var(--ink); transform:translateX(-50%); border-radius:2px; }
+  .knob { position:absolute; left:50%; width:56px; height:22px; border-radius:4px; background:var(--ink); transform:translate(-50%, 50%);
+          box-shadow:0 1px 0 rgba(0,0,0,.08); transition:transform .15s ease, opacity .3s; }
+  .knob::after { content:""; position:absolute; left:10px; right:10px; top:50%; height:1px; background:var(--bg); opacity:.6; }
+  .track.drag .knob { transform:translate(-50%, 50%) scale(1.06); }
+  .track.none .knob, .track.none .fill { opacity:.25; }
+  .dot { width:6px; height:6px; border-radius:50%; background:var(--ink); opacity:0; transition:opacity .6s; }
+  .dot.sent { opacity:.7; transition:opacity .1s; }
+  .dot.err { opacity:1; background:#b3261e; }
+  .bad { font-size:24px; font-weight:200; opacity:.4; }
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <div class="val idle" id="val">&nbsp;</div>
+  <div class="track none" id="track" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="100" aria-label="scale 0 to 100">
+    <div class="rail"></div><div class="fill" id="fill"></div><div class="knob" id="knob"></div>
+  </div>
+  <div class="dot" id="dot"></div>
+</div>
+<script src="config.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const f = parseInt(q.get('f'), 10), k = (q.get('k') || '').trim();
+  const app = document.getElementById('app');
+  if (!(f >= 1 && f <= 64) || !k) { app.innerHTML = '<div class="bad">·</div>'; return; }
+
+  const C = window.BPON || {};
+  const track = document.getElementById('track'), knob = document.getElementById('knob'),
+        fill = document.getElementById('fill'), valEl = document.getElementById('val'), dot = document.getElementById('dot');
+  for (let i = 0; i <= 10; i++) {
+    const t = document.createElement('div'); t.className = 'tick' + (i === 5 || i === 0 || i === 10 ? ' mid' : '');
+    t.style.bottom = (i * 10) + '%'; track.insertBefore(t, knob);
+  }
+
+  let value = null, sentValue = null, dragging = false, timer = null;
+
+  function show(v) {
+    track.classList.toggle('none', v == null);
+    const p = v == null ? 50 : v;
+    knob.style.bottom = p + '%'; fill.style.height = (v == null ? 0 : p) + '%';
+    valEl.textContent = v == null ? '\u00a0' : v;
+    track.setAttribute('aria-valuenow', v == null ? '' : v);
+  }
+
+  async function rpc(fn, body) {
+    const r = await fetch(`${C.url}/rest/v1/rpc/${fn}`, {
+      method: 'POST',
+      headers: { apikey: C.anonKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(await r.text());
+    return r.json();
+  }
+
+  async function submit() {
+    if (value == null || value === sentValue) return;
+    const v = value;
+    try {
+      const res = await rpc('bpon_submit', { p_f: f, p_k: k, p_v: v });
+      if (res && res.ok === false) { clearTimeout(timer); timer = setTimeout(submit, 1100); return; }
+      sentValue = v;
+      dot.className = 'dot sent'; setTimeout(() => { dot.className = 'dot'; }, 500);
+      valEl.classList.add('idle');
+    } catch (e) {
+      dot.className = 'dot err';
+      clearTimeout(timer); timer = setTimeout(submit, 3000);
+    }
+  }
+
+  function fromPointer(ev) {
+    const r = track.getBoundingClientRect();
+    const p = 1 - (ev.clientY - r.top) / r.height;
+    return Math.max(0, Math.min(100, Math.round(p * 100)));
+  }
+  function set(v) { value = v; valEl.classList.remove('idle'); show(v); }
+
+  track.addEventListener('pointerdown', (ev) => {
+    dragging = true; track.classList.add('drag'); track.setPointerCapture(ev.pointerId); set(fromPointer(ev)); ev.preventDefault();
+  });
+  track.addEventListener('pointermove', (ev) => { if (dragging) set(fromPointer(ev)); });
+  const end = () => { if (!dragging) return; dragging = false; track.classList.remove('drag'); submit(); };
+  track.addEventListener('pointerup', end);
+  track.addEventListener('pointercancel', end);
+  track.addEventListener('keydown', (ev) => {
+    const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[ev.key];
+    if (step === undefined) return;
+    ev.preventDefault(); set(Math.max(0, Math.min(100, (value ?? 50) + step)));
+    clearTimeout(timer); timer = setTimeout(submit, 600);
+  });
+
+  show(null);
+  rpc('bpon_mine', { p_f: f, p_k: k })
+    .then((v) => { if (typeof v === 'number') { sentValue = v; if (value == null) { value = v; show(v); valEl.classList.add('idle'); } } })
+    .catch(() => { app.innerHTML = '<div class="bad">·</div>'; });
+})();
+</script>
+</body>
+</html>
