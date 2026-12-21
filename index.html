@@ -274,13 +274,20 @@
     async function status() {
       if (!stEl) { stEl = document.createElement('div'); stEl.className = 'status'; document.body.appendChild(stEl); }
       let j = null;
-      try { j = await adminRpc('bpon_admin_status', {}, true); } catch (e) { return; }
+      try { j = await adminRpc('bpon_admin_status', {}, true); }
+      catch (e) {
+        const t = String(e.message || e);
+        stEl.innerHTML = '<div class="b">' + (/PGRST202|bpon_admin_status/.test(t) ? 'status: run supabase_status.sql'
+          : /bad admin key/.test(t) ? 'status: wrong password' : 'status: no connection') + '</div>';
+        for (const f in cells) cells[f].act.classList.remove('on');
+        return;
+      }
       const live = j && j.s && j.age != null && j.age < 10;
       const st = live ? j.s : { boards: [], pos: {} };
       const want = Math.max(1, Math.ceil(Math.max(0, ...Object.keys(cells).map(Number)) / 8));
       const byId = {}; for (const b of st.boards || []) byId[b.id] = b;
       const ids = [...new Set([...Array(want).keys()].map((i) => i + 1).concat(Object.keys(byId).map(Number)))].sort((a, b) => a - b);
-      stEl.innerHTML = (live ? '' : '<div class="b">pi offline</div>') + ids.map((id) => {
+      stEl.innerHTML = (live ? '' : '<div class="b">' + (j && j.age != null ? 'pi offline' : 'pi has not reported yet') + '</div>') + ids.map((id) => {
         const b = byId[id], cls = !b ? '' : b.fault ? 'on fault' : !b.cal ? 'on nocal' : 'on';
         const note = !b ? 'off' : b.fault ? 'fault' : !b.cal ? 'not calibrated' : '';
         return `<div class="b ${cls}" title="board ${id}${note ? ': ' + note : ''}">board ${id}${note ? ' · ' + note : ''}<span class="d"></span></div>`;
