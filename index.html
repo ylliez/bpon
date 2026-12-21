@@ -44,6 +44,8 @@
   .act { position:absolute; left:50%; width:min(100%, 64px); height:2px; background:#d4622f; transform:translate(-50%, 50%);
          z-index:1; transition:bottom .9s linear; display:none; pointer-events:none; }
   .act.on { display:block; }
+  a.n { color:inherit; text-decoration:none; border-bottom:1px solid var(--soft); padding:0 2px; }
+  a.n:hover { color:var(--ink); border-color:var(--ink); }
   .status { position:fixed; right:24px; top:20px; z-index:2; display:flex; flex-direction:column; align-items:flex-end; gap:6px;
             font-size:12px; font-weight:300; letter-spacing:.08em; color:var(--soft); }
   .status .b { display:flex; align-items:center; gap:7px; }
@@ -267,7 +269,23 @@
     const tall = () => { const rows = Math.max(1, Math.ceil(Object.keys(cells).length / 8));
       document.querySelectorAll('.cell .track').forEach((t) => t.style.height = `min(${Math.round(62 / rows)}vh, 360px)`); };
     load().then(tall); setInterval(() => load().then(tall), 2000);
-    if (admin) { status(); setInterval(status, 1000); }
+    if (admin) { status(); setInterval(status, 1000); links(); }
+
+    // admin: fader numbers link to each fader's own page (opens in a new tab)
+    async function links() {
+      let rows;
+      try { rows = await adminRpc('bpon_admin_links', {}, true); } catch (e) { return; }
+      const go = () => {
+        for (const r of rows || []) {
+          const c = cells[r.fader]; if (!c || c.linked) continue;
+          const n = c.el.querySelector('.n'), a = document.createElement('a');
+          a.className = 'n'; a.textContent = n.textContent; a.target = '_blank'; a.rel = 'noopener';
+          a.href = `${location.pathname}?f=${r.fader}&k=${encodeURIComponent(r.k)}`;
+          n.replaceWith(a); c.linked = true;
+        }
+      };
+      go(); setInterval(go, 2000);                // faders that appear later
+    }
 
     // admin: boards connected (top right) and actual fader positions (orange lines), reported by the Pi
     let stEl;
