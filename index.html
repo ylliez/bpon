@@ -41,6 +41,12 @@
   .cell .fill { transition:height .8s ease; }
   .cell .v { font-size:clamp(13px, 2.2vh, 20px); font-weight:200; font-variant-numeric:tabular-nums; min-height:1.2em; }
   .cell.err .knob { background:#b3261e; }
+  .bar { grid-column:1 / -1; display:flex; flex-wrap:wrap; justify-content:center; gap:10px 22px; padding-bottom:1vh; }
+  .bar button { font:inherit; font-size:13px; font-weight:300; letter-spacing:.08em; color:var(--ink); background:none; border:0;
+                border-bottom:1px solid var(--faint); padding:4px 2px; cursor:pointer; opacity:.7; }
+  .bar button:hover { opacity:1; border-color:var(--ink); }
+  .bar button.busy { opacity:.25; }
+  .bar button.err { color:#b3261e; opacity:1; }
   .cell .n { font-size:10px; opacity:.35; letter-spacing:.08em; font-variant-numeric:tabular-nums; }
 </style>
 </head>
@@ -140,6 +146,7 @@
     }
     const cells = {};
     const hold = {};                       // fader -> time until which the server value is ignored (after a local edit)
+    if (admin) adminBar();
 
     function paint(c, v) {
       c.tr.classList.toggle('none', v == null);
@@ -163,6 +170,42 @@
         c.el.classList.remove('err');
       } catch (e) { c.el.classList.add('err'); }
       hold[fader] = Date.now() + 2500;
+    }
+
+    async function adminRpc(fn, body) {
+      const r = await fetch(`${C.url}/rest/v1/rpc/${fn}`, { method: 'POST',
+        headers: { apikey: C.anonKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_a: admin, ...body }) });
+      if (!r.ok) {
+        const t = await r.text();
+        if (/bad admin key/.test(t)) { try { localStorage.removeItem('bpon_admin'); } catch (e) {}
+          const p = (prompt('wrong password, try again') || '').trim(); if (p) admin = p; }
+        throw new Error(t);
+      }
+      try { if (location.hash === '#admin') localStorage.setItem('bpon_admin', admin); } catch (e) {}
+      return r.json();
+    }
+
+    function adminBar() {
+      const bar = document.createElement('div'); bar.className = 'bar';
+      const acts = [
+        ['0', () => setAll(0)], ['50', () => setAll(50)], ['100', () => setAll(100)],
+        ['wave', () => adminRpc('bpon_admin_cmd', { p_cmd: 'wave' })],
+        ['random', () => adminRpc('bpon_admin_cmd', { p_cmd: 'rnd' })],
+        ['release', () => adminRpc('bpon_admin_cmd', { p_cmd: 'sleep' })],
+        ['calibrate', () => confirm('Calibrate every board? Each fader runs end to end.') && adminRpc('bpon_admin_cmd', { p_cmd: 'cal' })],
+      ];
+      for (const [label, fn] of acts) {
+        const b = document.createElement('button'); b.textContent = label;
+        b.onclick = async () => { b.className = 'busy';
+          try { await fn(); b.className = ''; } catch (e) { b.className = 'err'; setTimeout(() => b.className = '', 2500); } };
+        bar.appendChild(b);
+      }
+      app.appendChild(bar);
+    }
+    async function setAll(v) {
+      await adminRpc('bpon_admin_all', { p_v: v });
+      const until = Date.now() + 2500;
+      for (const f in cells) { hold[f] = until; paint(cells[f], v); }
     }
 
     function makeEditable(fader, c) {
