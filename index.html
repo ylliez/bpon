@@ -40,6 +40,7 @@
   .cell .knob { width:min(80%, 48px); height:14px; transition:bottom .8s ease; }
   .cell .fill { transition:height .8s ease; }
   .cell .v { font-size:clamp(13px, 2.2vh, 20px); font-weight:200; font-variant-numeric:tabular-nums; min-height:1.2em; }
+  .cell.err .knob { background:#b3261e; }
   .cell .n { font-size:10px; opacity:.35; letter-spacing:.08em; font-variant-numeric:tabular-nums; }
 </style>
 </head>
@@ -131,7 +132,40 @@
   function overview() {
     document.body.classList.add('all');
     app.className = 'grid'; app.innerHTML = '';
+    const admin = (q.get('a') || '').trim();
     const cells = {};
+    const hold = {};                       // fader -> time until which the server value is ignored (after a local edit)
+
+    function paint(c, v) {
+      c.tr.classList.toggle('none', v == null);
+      c.knob.style.bottom = (v == null ? 50 : v) + '%';
+      c.fill.style.height = (v == null ? 0 : v) + '%';
+      c.v.textContent = v == null ? '\u00a0' : v;
+    }
+
+    async function adminSet(fader, v, c) {
+      try {
+        const r = await fetch(`${C.url}/rest/v1/rpc/bpon_admin_set`, { method: 'POST',
+          headers: { apikey: C.anonKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ p_a: admin, p_f: fader, p_v: v }) });
+        if (!r.ok) throw new Error(await r.text());
+        c.el.classList.remove('err');
+      } catch (e) { c.el.classList.add('err'); }
+      hold[fader] = Date.now() + 2500;
+    }
+
+    function makeEditable(fader, c) {
+      c.tr.style.cursor = 'pointer'; c.tr.style.touchAction = 'none';
+      const at = (ev) => { const r = c.tr.getBoundingClientRect();
+        return Math.max(0, Math.min(100, Math.round((1 - (ev.clientY - r.top) / r.height) * 100))); };
+      let drag = false;
+      c.tr.addEventListener('pointerdown', (ev) => { drag = true; c.tr.classList.add('drag'); c.tr.setPointerCapture(ev.pointerId);
+        hold[fader] = Infinity; c.val = at(ev); paint(c, c.val); ev.preventDefault(); });
+      c.tr.addEventListener('pointermove', (ev) => { if (drag) { c.val = at(ev); paint(c, c.val); } });
+      const end = () => { if (!drag) return; drag = false; c.tr.classList.remove('drag'); adminSet(fader, c.val, c); };
+      c.tr.addEventListener('pointerup', end); c.tr.addEventListener('pointercancel', end);
+    }
+
     async function load() {
       try {
         const r = await fetch(`${C.url}/rest/v1/rpc/bpon_latest`, { method: 'POST', body: '{}',
@@ -146,14 +180,12 @@
             for (let i = 0; i <= 10; i++) { const t = document.createElement('div'); t.className = 'tick' + (i % 5 === 0 ? ' mid' : ''); t.style.bottom = (i * 10) + '%'; tr.insertBefore(t, tr.querySelector('.knob')); }
             el.querySelector('.n').textContent = row.fader;
             c = cells[row.fader] = { el, tr, knob: el.querySelector('.knob'), fill: el.querySelector('.fill'), v: el.querySelector('.v') };
+            if (admin) makeEditable(row.fader, c);
             const after = Object.keys(cells).map(Number).filter((n) => n > row.fader).sort((a, b) => a - b)[0];
             app.insertBefore(el, after ? cells[after].el : null);
           }
-          const v = row.value;
-          c.tr.classList.toggle('none', v == null);
-          c.knob.style.bottom = (v == null ? 50 : v) + '%';
-          c.fill.style.height = (v == null ? 0 : v) + '%';
-          c.v.textContent = v == null ? '\u00a0' : v;
+          if (Date.now() < (hold[row.fader] || 0)) continue;
+          paint(c, row.value);
         }
       } catch (e) { /* try again next round */ }
     }
