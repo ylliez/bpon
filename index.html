@@ -41,6 +41,16 @@
   .cell .fill { transition:height .8s ease; }
   .cell .v { font-size:clamp(13px, 2.2vh, 20px); font-weight:200; font-variant-numeric:tabular-nums; min-height:1.2em; }
   .cell.err .knob { background:#b3261e; }
+  .act { position:absolute; left:50%; width:min(100%, 64px); height:2px; background:#d4622f; transform:translate(-50%, 50%);
+         z-index:1; transition:bottom .9s linear; display:none; pointer-events:none; }
+  .act.on { display:block; }
+  .status { position:fixed; right:24px; top:20px; z-index:2; display:flex; flex-direction:column; align-items:flex-end; gap:6px;
+            font-size:12px; font-weight:300; letter-spacing:.08em; color:var(--soft); }
+  .status .b { display:flex; align-items:center; gap:7px; }
+  .status .d { width:8px; height:8px; border-radius:50%; border:1px solid var(--soft); box-sizing:border-box; }
+  .status .b.on { color:var(--ink); } .status .b.on .d { background:#2f7d5a; border-color:#2f7d5a; }
+  .status .b.fault .d { background:#b3261e; border-color:#b3261e; }
+  .status .b.nocal .d { background:none; border-color:#d4622f; }
   .bar { position:fixed; right:24px; top:50%; transform:translateY(-50%); z-index:2; display:flex; flex-direction:column; align-items:flex-end; gap:14px; }
   .bar button { font:inherit; font-size:13px; font-weight:300; letter-spacing:.08em; color:var(--ink); background:none; border:0;
                 border-bottom:1px solid var(--faint); padding:4px 2px; cursor:pointer; opacity:.7; }
@@ -174,16 +184,16 @@
       hold[fader] = Date.now() + 2500;
     }
 
-    async function adminRpc(fn, body) {
+    async function adminRpc(fn, body, quiet) {
       const r = await fetch(`${C.url}/rest/v1/rpc/${fn}`, { method: 'POST',
         headers: { apikey: C.anonKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_a: admin, ...body }) });
       if (!r.ok) {
         const t = await r.text();
-        if (/bad admin key/.test(t)) { try { localStorage.removeItem('bpon_admin'); } catch (e) {}
+        if (!quiet && /bad admin key/.test(t)) { try { localStorage.removeItem('bpon_admin'); } catch (e) {}
           const p = (prompt('wrong password, try again') || '').trim(); if (p) admin = p; }
         throw new Error(t);
       }
-      try { if (location.hash === '#admin') localStorage.setItem('bpon_admin', admin); } catch (e) {}
+      if (!quiet) try { if (location.hash === '#admin') localStorage.setItem('bpon_admin', admin); } catch (e) {}
       return r.json();
     }
 
@@ -240,11 +250,11 @@
           let c = cells[row.fader];
           if (!c) {
             const el = document.createElement('div'); el.className = 'cell';
-            el.innerHTML = '<div class="track none"><div class="rail"></div><div class="fill"></div><div class="knob"></div></div><div class="v">&nbsp;</div><div class="n"></div>';
+            el.innerHTML = '<div class="track none"><div class="rail"></div><div class="fill"></div><div class="knob"></div><div class="act"></div></div><div class="v">&nbsp;</div><div class="n"></div>';
             const tr = el.querySelector('.track');
             for (let i = 0; i <= 10; i++) { const t = document.createElement('div'); t.className = 'tick' + (i % 5 === 0 ? ' mid' : ''); t.style.bottom = (i * 10) + '%'; tr.insertBefore(t, tr.querySelector('.knob')); }
             el.querySelector('.n').textContent = row.fader;
-            c = cells[row.fader] = { el, tr, knob: el.querySelector('.knob'), fill: el.querySelector('.fill'), v: el.querySelector('.v') };
+            c = cells[row.fader] = { el, tr, knob: el.querySelector('.knob'), fill: el.querySelector('.fill'), v: el.querySelector('.v'), act: el.querySelector('.act') };
             if (admin) makeEditable(row.fader, c);
             const after = Object.keys(cells).map(Number).filter((n) => n > row.fader).sort((a, b) => a - b)[0];
             app.insertBefore(el, after ? cells[after].el : null);
@@ -257,6 +267,30 @@
     const tall = () => { const rows = Math.max(1, Math.ceil(Object.keys(cells).length / 8));
       document.querySelectorAll('.cell .track').forEach((t) => t.style.height = `min(${Math.round(62 / rows)}vh, 360px)`); };
     load().then(tall); setInterval(() => load().then(tall), 2000);
+    if (admin) { status(); setInterval(status, 1000); }
+
+    // admin: boards connected (top right) and actual fader positions (orange lines), reported by the Pi
+    let stEl;
+    async function status() {
+      if (!stEl) { stEl = document.createElement('div'); stEl.className = 'status'; document.body.appendChild(stEl); }
+      let j = null;
+      try { j = await adminRpc('bpon_admin_status', {}, true); } catch (e) { return; }
+      const live = j && j.s && j.age != null && j.age < 10;
+      const st = live ? j.s : { boards: [], pos: {} };
+      const want = Math.max(1, Math.ceil(Math.max(0, ...Object.keys(cells).map(Number)) / 8));
+      const byId = {}; for (const b of st.boards || []) byId[b.id] = b;
+      const ids = [...new Set([...Array(want).keys()].map((i) => i + 1).concat(Object.keys(byId).map(Number)))].sort((a, b) => a - b);
+      stEl.innerHTML = (live ? '' : '<div class="b">pi offline</div>') + ids.map((id) => {
+        const b = byId[id], cls = !b ? '' : b.fault ? 'on fault' : !b.cal ? 'on nocal' : 'on';
+        const note = !b ? 'off' : b.fault ? 'fault' : !b.cal ? 'not calibrated' : '';
+        return `<div class="b ${cls}" title="board ${id}${note ? ': ' + note : ''}">board ${id}${note ? ' · ' + note : ''}<span class="d"></span></div>`;
+      }).join('');
+      for (const f in cells) {
+        const p = st.pos ? st.pos[f] : undefined, a = cells[f].act;
+        if (p == null) { a.classList.remove('on'); continue; }
+        a.style.bottom = p + '%'; a.classList.add('on');
+      }
+    }
   }
 })();
 </script>
