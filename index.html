@@ -59,7 +59,7 @@
   const f = parseInt(q.get('f'), 10), k = (q.get('k') || '').trim();
   const app = document.getElementById('app');
   const C = window.BPON || {};
-  if (!q.has('f') && !q.has('k')) { overview(); return; }
+  if (!q.has('f') && !q.has('k')) { overview(); return; }   // landing page (admin: /admin or /#admin)
   if (!(f >= 1 && f <= 64) || !k) { app.innerHTML = '<div class="bad">·</div>'; return; }
   const track = document.getElementById('track'), knob = document.getElementById('knob'),
         fill = document.getElementById('fill'), valEl = document.getElementById('val'), dot = document.getElementById('dot');
@@ -132,7 +132,12 @@
   function overview() {
     document.body.classList.add('all');
     app.className = 'grid'; app.innerHTML = '';
-    const admin = (q.get('a') || '').trim();
+    // admin: bpon.illiez.net/admin (redirects to /#admin). Asks for the password once per device and remembers it.
+    let admin = (q.get('a') || '').trim();
+    if (!admin && location.hash === '#admin') {
+      try { admin = localStorage.getItem('bpon_admin') || ''; } catch (e) {}
+      if (!admin) admin = (prompt('password') || '').trim();
+    }
     const cells = {};
     const hold = {};                       // fader -> time until which the server value is ignored (after a local edit)
 
@@ -148,7 +153,13 @@
         const r = await fetch(`${C.url}/rest/v1/rpc/bpon_admin_set`, { method: 'POST',
           headers: { apikey: C.anonKey, 'Content-Type': 'application/json' },
           body: JSON.stringify({ p_a: admin, p_f: fader, p_v: v }) });
-        if (!r.ok) throw new Error(await r.text());
+        if (!r.ok) {
+          const t = await r.text();
+          if (/bad admin key/.test(t)) { try { localStorage.removeItem('bpon_admin'); } catch (e) {}
+            const p = (prompt('wrong password, try again') || '').trim(); if (p) admin = p; }
+          throw new Error(t);
+        }
+        try { if (location.hash === '#admin') localStorage.setItem('bpon_admin', admin); } catch (e) {}
         c.el.classList.remove('err');
       } catch (e) { c.el.classList.add('err'); }
       hold[fader] = Date.now() + 2500;
