@@ -60,6 +60,17 @@
   .bar button.busy { opacity:.25; }
   .bar button.err { color:#b3261e; opacity:1; }
   @media (max-width:1320px) { body.admin .grid { width:calc(96vw - 110px); margin-right:110px; } }   /* room for the buttons */
+  body.admin .grid { position:relative; }
+  .bctl { position:absolute; right:calc(100% + 16px); display:flex; flex-direction:column; align-items:flex-end; gap:5px;
+          font-size:11px; font-weight:300; letter-spacing:.06em; color:var(--soft); }
+  .bctl .bl { display:flex; align-items:center; gap:6px; margin-bottom:2px; white-space:nowrap; }
+  .bctl .d { width:7px; height:7px; border-radius:50%; border:1px solid var(--soft); box-sizing:border-box; }
+  .bctl.on { color:var(--ink); } .bctl.on .d { background:#2f7d5a; border-color:#2f7d5a; }
+  .bctl button { font:inherit; color:inherit; background:none; border:0; border-bottom:1px solid var(--faint); padding:1px 1px; cursor:pointer; opacity:.75; }
+  .bctl button:hover { opacity:1; border-color:currentColor; }
+  .bctl button.busy { opacity:.25; } .bctl button.ok { opacity:1; border-color:currentColor; } .bctl button.err { color:#b3261e; opacity:1; }
+  @media (max-width:1500px) { body.admin .grid { margin-left:90px; } }
+  @media (max-width:1320px) { body.admin .grid { width:calc(96vw - 200px); margin-left:90px; } }
   .bar button.ok { opacity:1; border-color:var(--ink); }
   .cell .n { font-size:10px; opacity:.35; letter-spacing:.08em; font-variant-numeric:tabular-nums; }
 </style>
@@ -268,7 +279,40 @@
     }
     const tall = () => { const rows = Math.max(1, Math.ceil(Object.keys(cells).length / 8));
       document.querySelectorAll('.cell .track').forEach((t) => t.style.height = `min(${Math.round(62 / rows)}vh, 360px)`); };
-    load().then(tall); setInterval(() => load().then(tall), 2000);
+    load().then(tall).then(boardCtl); setInterval(() => load().then(tall).then(boardCtl), 2000);
+    addEventListener('resize', () => boardCtl());
+
+    // admin: per-board controls left of each row (board N = faders 8N-7 .. 8N), like the local page
+    const bctl = {};
+    function boardCtl() {
+      if (!admin) return;
+      const max = Math.max(0, ...Object.keys(cells).map(Number));
+      for (let b = 1; b <= Math.ceil(max / 8); b++) {
+        const first = cells[(b - 1) * 8 + 1]; if (!first) continue;
+        let el = bctl[b];
+        if (!el) {
+          el = bctl[b] = document.createElement('div'); el.className = 'bctl';
+          el.innerHTML = `<div class="bl">board ${b}<span class="d"></span></div>`;
+          const from = (b - 1) * 8 + 1, to = b * 8;
+          const acts = [
+            ['calibrate', () => confirm(`Calibrate board ${b}? Each fader runs end to end.`) && adminRpc('bpon_admin_cmd', { p_cmd: `b${b} cal` })],
+            ['0', async () => show(await adminRpc('bpon_admin_range', { p_from: from, p_to: to, p_v: 0 }))],
+            ['100', async () => show(await adminRpc('bpon_admin_range', { p_from: from, p_to: to, p_v: 100 }))],
+            ['find', () => adminRpc('bpon_admin_cmd', { p_cmd: `b${b} wiggle` })],
+            ['release', () => adminRpc('bpon_admin_cmd', { p_cmd: `b${b} sleep` })],
+          ];
+          for (const [label, fn] of acts) {
+            const btn = document.createElement('button'); btn.textContent = label;
+            btn.onclick = async () => { btn.className = 'busy';
+              try { await fn(); btn.className = 'ok'; setTimeout(() => btn.className = '', 900); }
+              catch (e) { btn.className = 'err'; setTimeout(() => btn.className = '', 2500); } };
+            el.appendChild(btn);
+          }
+          app.appendChild(el);
+        }
+        el.style.top = first.el.offsetTop + 'px';
+      }
+    }
     if (admin) { status(); setInterval(status, 1000); links(); }
 
     // admin: fader numbers link to each fader's own page (opens in a new tab)
@@ -310,6 +354,7 @@
         const note = !b ? 'off' : b.fault ? 'fault' : !b.cal ? 'not calibrated' : '';
         return `<div class="b ${cls}" title="board ${id}${note ? ': ' + note : ''}">board ${id}${note ? ' · ' + note : ''}<span class="d"></span></div>`;
       }).join('');
+      for (const b in bctl) bctl[b].classList.toggle('on', !!byId[b]);
       for (const f in cells) {
         const p = st.pos ? st.pos[f] : undefined, a = cells[f].act;
         if (p == null) { a.classList.remove('on'); continue; }
